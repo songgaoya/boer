@@ -1,0 +1,8 @@
+# 运行 scripts/analyze.py 所需依赖（评测环境通常已预装 scientific-python）
+numpy>=1.23
+pandas>=1.5
+scipy>=1.9
+matplotlib>=3.5
+# 可选：seaborn（脚本不强制依赖）
+# seaborn>=0.12
+# sqlite3 为标准库，无需安装

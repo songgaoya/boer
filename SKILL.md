@@ -1,181 +1,223 @@
 ---
-name: statistical-analysis-interpretation
-description: 科研数据统计分析与结果解读工作流。对 CSV/Excel/SQLite 科研数据执行数据清洗（缺失值、异常值、重复记录）、描述统计、统计假设检验（正态性、方差齐性）、推断统计（按设计与数据分布自动选择 t/Welch/Mann-Whitney/ANOVA/Kruskal-Wallis/卡方/Fisher/相关/回归）、效应量与置信区间，并输出可复核的结构化结果（result.json）与科研可读解释。当任务涉及组间差异比较、变量关联、回归预测、描述统计或统计结果解读时使用。
+name: academic-slides
+description: 把科研论文或研究材料组织成结构清晰、证据可追溯、可编辑且符合母版/模板约束的学术演示稿（PPTX）。覆盖页级主张规划与叙事顺序、内容编辑（压缩/扩写/换受众/换语言）、图表与引用还原、演讲备注、逐页证据映射，以及导出渲染校验。适用于组会汇报、开题与中期、答辩、项目评审、基金申请等把同一份材料“翻译”成幻灯片的场景；输入为论文/材料与（可选）PPTX 模板或待编辑起始稿。
 ---
 
-# 统计分析与结果解读 Skill
+# 学术 PPT 生成与编辑（academic-slides）
 
-对科研数据做「可复核」的描述统计、推断统计、效应量与置信区间，并把结论翻译成科研人员能判断的表述。本 Skill 的核心不是“算出几个数”，而是**给出结果的同时保留计算依据**：原始值、清洗规则、方法选择理由、效应量与区间、运行环境与随机种子，让任何人能复算同一组数字。
+把一篇论文或一组研究材料做成“能讲、能核、能改、能导出”的学术演示稿。核心价值不是把段落复制进文本框，而是完成**取舍与重排**：哪些结果值得单独占一页、方法压到几条、图 3 和图 4 谁先出现、一页放几个要点听众才跟得上；同时保证每个数字、每张图、每条引用都能回溯到原文，且导出后不塌版、不丢字、不裁图。
 
-## 适用与不适用
+## 1. 适用范围与边界
 
-**适用**：组间差异比较（两样本、多样本、配对）、连续变量的关联与回归、分类变量关联、描述统计与分布刻画、对已有统计结果的解读与复核。数据形式为表格（CSV/TSV/Excel/SQLite/JSON）。
+**使用**：给出论文/研究材料 + 汇报任务（受众、时长、页数约束），需要生成或编辑一版可打开的学术 PPTX，并要求每页内容可回溯到原文。
 
-**不适用**（遇到时明确说明，不硬算）：实验方案设计与样本量估算、生存分析、纵向/重复测量混合效应模型、贝叶斯建模、无结构化原始数据、样本量过小（组内 n<2 或总计 n<3）。这些场景下应说明限制并停止，而不是套用错误方法。
+**不使用**：论文精读与文献综述、科研绘图的数据可视化算法本身、学术写作的文字润色、PPT 软件本身的开发。以上场景本 Skill 不替代，仅引用其结果。
 
-## 不可违背的核心原则
+**不编造**：缺图、缺数据、缺字体、缺模板槽位都如实标注，绝不生成占位曲线、虚构数字或按印象取整。
 
-1. **先读数据字典与字段语义**：读 `/input/case.json`、`task.md` 与 `environment/resources.yaml`，弄清每个字段的含义、单位（μg 还是 mg、字符串还是数值）、分组/结局变量、研究问题与 `output_contract` 要求。
-2. **不静默修改数据**：缺失值绝不当作 0；不整行删除而不报告删了多少；不去重而让样本量凭空变大；异常值必须识别并说明如何处理。
-3. **先做假设检验再选方法**：正态性（Shapiro-Wilk）、方差齐性（Levene/Bartlett）必须先检验并记录；三组及以上用方差分析或 Kruskal-Wallis，不得塞进两样本 t 检验；多重比较必须校正。
-4. **报告 p 值、效应量、置信区间三者**：只报 p 值不完整；区分「统计显著」与「实际意义」；p=0.04 不等于“证明有效”。
-5. **固定随机种子、记录环境**：任何重采样/Bootstrap 用固定种子；记录 Python、numpy、pandas、scipy、matplotlib 版本与数据哈希，保证可复算。
-6. **诚实报告**：缺失、异常、失败查询、无法解释的结果、剩余不确定性全部写明；能说的说到位，不能说的标注需要人工确认。
+## 2. 输入（执行时从 `/input` 读取）
 
-## 执行工作流（按顺序执行）
+执行环境固定提供：
 
-### 第 0 步：读输入，建立任务契约
+- `/input/case.json`：案例输入。含 `case_id`、任务要求、材料与工件路径（论文 PDF、数据表、图件、PPTX 模板/母版、待编辑起始稿）、受众/时长/页数等约束，以及**输出契约（output_contract）**。
+- `/input/task.md`：本题固定任务书。
+- `/input/` 下的材料文件：论文 PDF、图/表、数据表、PPTX 模板或起始 deck。
 
-读以下文件（用 read 工具，不要凭文件名猜内容）：
+**输出契约字段名以 `case.json` 为准**。先读它；若某字段名与本文第 8 节的规范 schema 不一致，按 `case.json` 的命名输出。若 `case.json` 未给出契约，使用第 8 节 schema。
 
-- `/input/case.json`：提取 `case_id`、`id`、任务描述、数据字典（`data_dictionary`/`fields`/`schema`）、`output_contract` 要求的输出字段。
-- `/input/task.md`（或 case.json 指定的 task 文件）：本次案例要回答的具体研究问题。
-- `environment/resources.yaml`（若存在）：数据文件路径、单位、字段口径。
+## 3. 可用的预装工具
 
-先回答三个问题，再动手：
-1. **研究问题**是什么（比较差异 / 预测关系 / 描述分布）？
-2. **分组变量 / 结局变量 / 预测变量**分别是哪列？
-3. **输出契约**要求 result.json 里有哪些字段？
+`environment/resources.yaml` 与运行时提供（按需调用，不要臆造工具名）：
 
-### 第 1 步：定位并检查数据
+- `pdf-text-tool` / `pdftotext`：抽取 PDF 正文、图注、表格文字。
+- `pdf-render-tool`：把 PDF 页面渲染成图片，用于核对原图/原表。
+- `ocr-tool`：对扫描页或位图图件做 OCR。
+- `office-renderer` / LibreOffice：把 `.pptx` 导出为 PDF/PNG 预览。
+- `font-discovery`：列出可用字体，检查字体缺失。
+- `scientific-python`：Python（python-pptx、pandas、Pillow 等），用于生成/校验 PPTX。
+- `latex-compiler`：如模板要求公式，用 LaTeX 渲染公式图。
+- `browser-automation`：如需打开网页模板时使用。
 
-数据可能是 CSV、Excel 或 SQLite 数据库（题目明确含“数据库字段”情形，可能是 `.db`/`.sqlite`）。定位到实际文件路径后，先跑一次质量检查：
+优先用 `scripts/build_deck.py`（见第 9 节）生成与校验 PPTX；它只是工具，最终内容仍由你按本 Skill 的质量规则决定。
 
-```bash
-python /skills/weekly-skill/scripts/analyze.py --data <数据文件> --mode inspect --out /app/work
-# 或 SQLite：
-python /skills/weekly-skill/scripts/analyze.py --db <db文件> --table <表名> --mode inspect --out /app/work
+## 4. 工作流程（按顺序执行，每步产物留档）
+
+### 4.1 读输入、锁定约束
+
+1. 读 `/input/case.json`，提取：`case_id`、任务要求、`output_contract`（逐字段记下）、材料路径、模板/起始稿路径、受众、时长、页数上下限、语言要求。
+2. 列出所有材料文件并核对真实存在；**不要凭文件名猜内容**，实际打开 PDF/表/图确认。
+3. 明确必选页（研究问题、方法、主要结果、结论/局限）与可选页（背景、相关工作、致谢、参考文献）。
+
+### 4.2 提取研究主线（带证据锚点）
+
+从材料提取四类内容，每个事实绑定**证据锚点** `{章节/段落位置, 图/表编号, 原文逐字引文, 数据来源}`：
+
+1. 研究问题与假设。
+2. 方法：关键设计、实验/模型、评估指标（压成 3–5 条）。
+3. 主要结果：关键数字、指标、图/表编号；**数字逐字抄录，不四舍五入、不换单位**。
+4. 结论与局限：作者自己声明的局限优先，推断的局限要标“推断”。
+
+产出物：`evidence_notes.md`（或内存等价），每行一个事实+锚点。这是后续所有页面的“事实源”。
+
+### 4.3 页级规划（deck plan）
+
+1. 按受众/时长定页数：一般 1 页/60–90 秒讲演；页数超限就合并、降级次要内容到备注或附录。
+2. 给每页指定：**叙事角色**（title / question / background / methods / results / discussion / limitations / conclusion / references）、**一句话主张**、要放的**图/表编号**、**要点 ≤4–5 条**。
+3. 图与图的顺序按**叙事逻辑**，不按原文编号：先讲清“为什么做”，再“怎么做”，再“发现了什么”。
+4. 产出物：`deck_plan.json`（第 9 节的 schema），逐页可被校验。
+
+### 4.4 生成或编辑可编辑演示文件
+
+- **有模板/母版**：严格沿用母版版式、占位符、字号层级、配色、页脚、页码。只填占位符内容，**不新建版式、不覆盖母版**。改动只发生在给定页。
+- **有待编辑起始稿**：只改任务要求的页/内容，其余页与母版原样保留；改动前后记录 diff。
+- **无模板**：用 `scripts/build_deck.py` 按学术风（16:9、标题/正文层级、页脚、页码）新建。
+- 每页关键数字、图注、图内标注、引用编号必须与原文一致；图注用原文图注，不改写含义。
+
+### 4.5 写演讲备注（speaker notes）
+
+每页备注写：**这一页讲什么、为什么这样讲、关键数字、到下一页的过渡语**。备注是讲稿，不是段落复制；不确定的口头补充标“建议口头说明”。
+
+### 4.6 逐页证据映射
+
+对每页生成证据映射：`{page, 叙事角色, 主张, 来源(章节/图/表/段落), 原文引文, 是否改写(paraphrased)}`。改写措辞时保留原意与数值，`paraphrased=true`；直接引用时 `false`。引用必须准确，未改写事实。
+
+### 4.7 渲染与校验
+
+1. 用 `office-renderer` 导出 PDF，再逐页渲染 PNG（或关键页 PNG）。
+2. 逐页检查：文字是否溢出边界、图片是否被裁、字体是否被替换、页码/页脚/母版是否完好、公式/单位是否正常。
+3. 记录：模板/母版信息、字体检查结果、溢出/裁切问题清单、导出命令与版本。
+
+### 4.8 写 result.json
+
+按 `output_contract` 字段写 `/app/output/result.json`，含 `case_id`。至少覆盖：
+
+- 输入标识：`case_id`。
+- 运行状态：`status`（`success` / `partial` / `failed`）与 `status_message`（诚实说明）。
+- 主结果：可编辑演示文件路径、预览文件路径、页计划。
+- 证据映射：逐页来源与原文引文。
+- 渲染与版本记录：源文件、导出件、字体/模板检查、变更记录。
+- 来源清单 `sources` 与不确定性 `uncertainty`。
+
+**status 诚实**：有缺口就写 `partial` 并指明缺口与原因；失败写 `failed` 并说明，保留已完成的中间产物。
+
+## 5. 硬性质量规则（不可违背）
+
+1. 不编造数字、图表、数据；不确定就标“未提供 / 未知”，不补造。
+2. 数字逐字从原文抄录：不改值、不取整、不换单位、不加位。
+3. 图注、图内标注、引用编号与原文一致；不凭空生成曲线代替原图。
+4. 术语、符号、变量、单位与原文一致，不擅自“统一”或“规范”。
+5. 改写只改措辞，保留原意与数值；原文引文用引号并标位置。
+6. 母版/模板约束优先于个人美观偏好；改动一页不得改坏其余页或母版。
+
+## 6. 异常处理（识别 → 处置 → 留档）
+
+| 异常 | 处置 |
+|---|---|
+| 论文缺图 | 不占位生成曲线；该页标“原文无图”，必要时建议口头说明 |
+| 图片为位图、无法取数 | 直接引用原图并注明来源页/图号；不重绘、不估计数值 |
+| 模板槽位不足 | 复用现有版式而非新建；仍不足则在备注说明并记录 |
+| 字体缺失 | 用模板自带字体或系统等价字体；导出后检查替换并记录 |
+| 页数超限 | 合并要点、把次要结果降到备注/附录；重排后复查页序 |
+| 文字溢出边界 | 缩短要点、降到层级允许的字号；仍溢出则拆页 |
+| 导出失败/渲染异常 | 记录错误与命令、保留源 `.pptx` 与已得预览，输出 `partial` |
+
+所有异常都写入 `uncertainty` 或 `change_records`，不静默吞掉。
+
+## 7. 版本与可复核
+
+- 每轮修改记录：`{step, 改了哪页, 改了什么, 为什么}`，写入变更记录。
+- 保留源文件（`.pptx`）、导出件（`.pdf`/`.png`）、`deck_plan.json`、`evidence_notes`、运行日志，供他人独立复核并复跑。
+- 明确“交付版”是哪一份文件；历史版本不删除、可回退。
+
+## 8. 规范输出 schema（`case.json` 未给契约时使用）
+
+`result.json` 规范结构（字段名即输出字段；与 `output_contract` 冲突时以契约为准）：
+
+```json
+{
+  "case_id": "string",
+  "status": "success | partial | failed",
+  "status_message": "string",
+  "audience": "string | null",
+  "time_budget_minutes": "number | null",
+  "slide_count": "number",
+  "presentation": {
+    "editable_file": "outputs/deck.pptx",
+    "preview_pdf": "outputs/deck.pdf",
+    "preview_images": ["outputs/slide_01.png"],
+    "template_used": "string | null",
+    "master_notes": "string"
+  },
+  "pages": [
+    {
+      "page": 1,
+      "narrative_role": "title | question | background | methods | results | discussion | limitations | conclusion | references",
+      "claim": "string",
+      "key_points": ["string"],
+      "figures": ["Fig. 2"],
+      "tables": ["Table 1"],
+      "speaker_note": "string"
+    }
+  ],
+  "evidence_map": [
+    {
+      "page": 1,
+      "claim": "string",
+      "sources": [
+        { "section": "string", "figure": "string | null", "table": "string | null", "quote": "string", "paraphrased": false }
+      ]
+    }
+  ],
+  "rendering_and_version": {
+    "source_files": ["outputs/deck.pptx"],
+    "export_files": ["outputs/deck.pdf"],
+    "font_checks": {},
+    "template_checks": {},
+    "overflow_issues": [],
+    "change_records": [{ "step": 1, "change": "string", "reason": "string" }]
+  },
+  "sources": ["string"],
+  "uncertainty": ["string"]
+}
 ```
 
-读 `/app/work/result.json`，确认：字段类型是否正确（数值/分类/常量/ID）、缺失值分布、重复行数量、离群值、单位。若发现字段类型误判（例如数值编码的分类列、带单位的字符串列），在后续命令中用 `--group`/`--outcome` 显式指定，或先清洗。
+`deck_plan.json` 与 `result.json.pages` 同构；`evidence_map` 可并入 `result.json` 或独立为 `outputs/evidence_map.json`。
 
-### 第 2 步：执行分析
+## 9. 最小调用示例（示例，非正式案例结果）
 
-根据研究问题选择 `--analysis`，并把数据字典中的单位写进最终解释：
+输入 `/input/case.json` 示例（节选，标明为示例）：
 
-- 组间比较：`--analysis compare --group <分组列> [--outcome <结局列>]`
-- 关联/预测：`--analysis regress`（含相关矩阵 + OLS 回归）或 `--analysis correlate`
-- 仅描述：`--analysis describe`
-
-```bash
-python /skills/weekly-skill/scripts/analyze.py \
-  --data <数据文件> --case /input/case.json \
-  --group <分组列> --outcome <结局列> \
-  --analysis compare --out /app/output --seed 42
+```json
+{
+  "case_id": "example-case-000",
+  "audience": "组会同行",
+  "time_budget_minutes": 12,
+  "slide_count_max": 8,
+  "materials": { "paper": "/input/paper.pdf", "template": "/input/template.pptx" }
+}
 ```
 
-脚本会一次性产出 `/app/output/result.json`、`report.md`、`figures/*.png`、`clean_data.csv`、`reproducibility.json`。这些就是交付物。
+执行后 `/app/output/result.json` 示例（节选，标明为示例）：
 
-### 第 3 步：核对与最终化 result.json
-
-1. 读脚本生成的 `/app/output/result.json`，核对关键数字是否与 report.md 一致、量级是否合理（例如 F 值、p 值、效应量方向）。
-2. 对照第 0 步读到的 `output_contract`：若 case.json 要求额外的输出字段，把它们补进 result.json（保留脚本已有的全部字段，不要覆盖数值）。
-3. 确保 `case_id` 正确填写（来自 case.json）。
-4. 用第 0 步确认的单位，把「结果解释」改写成针对本次研究问题的、科研人员能直接判断的一段话（不要照抄模板）。
-
-### 第 4 步：自检（提交前逐项过一遍）
-
-- [ ] 缺失值、异常值、重复记录三项都检查并报告了吗？
-- [ ] 正态性、方差齐性检验了吗？方法选择与数据分布/设计匹配吗？
-- [ ] 三组及以上用了 ANOVA/Kruskal-Wallis 而不是 t 检验吗？多重比较校正了吗？
-- [ ] p 值、效应量、置信区间三者都在吗？方向与单位对吗？
-- [ ] 随机种子、包版本、数据哈希记录了吗？他人能复算吗？
-- [ ] 无法判断/不确定的地方如实说明了吗？
-
-## 方法选择决策规则（脚本未运行时手工执行也用这套）
-
-### 组间差异检验
-
-| 设计 | 条件 | 主方法 | 效应量 |
-|-|-|-|-|
-| 两组独立 | n≥30 或正态近似 | Welch t 检验（默认，稳健） | Cohen's d / Hedges' g + 95% CI |
-| 两组独立 | 非正态且小样本 | Mann-Whitney U | rank-biserial r 或 Cliff's delta |
-| 两组配对 | 差值正态 | 配对 t 检验 | Cohen's d（差值） |
-| 两组配对 | 差值非正态 | Wilcoxon 符号秩 | 同上（基于差值） |
-| 三组及以上独立 | 正态 + 方差齐 | 单因素 ANOVA + Tukey HSD | η² / ω² |
-| 三组及以上独立 | 非正态或方差不齐 | Kruskal-Wallis + Dunn（Holm） | ε² 或 η²_H |
-
-判定口径：Shapiro-Wilk p<0.05 视为偏离正态；Levene(median) p<0.05 视为方差不齐；但 n 充分大时 ANOVA 对轻微违例稳健，主结论仍用 ANOVA 并在解释中注明稳健性对照（Kruskal-Wallis）。
-
-### 关联与预测
-
-| 情形 | 方法 | 效应量 |
-|-|-|-|
-| 两连续变量，双变量正态 | Pearson r | r 本身 + 95% CI |
-| 两连续变量，非正态/单调 | Spearman ρ | ρ 本身 |
-| 一个连续结局 × 多个预测变量 | OLS 线性回归 | R²、校正 R²、标准化系数、各系数 95% CI |
-| 两分类变量 | 卡方检验（小样本/2×2 用 Fisher） | Cramér's V / 优势比 |
-
-### 图表选择
-
-| 目的 | 图 |
-|-|-|
-| 比较组间分布 | 箱线图（或箱线图 + 抖动点） |
-| 检查正态性 | 直方图 + Q-Q 图 |
-| 展示均值与不确定 | 均值 ± 95% CI 误差条图 |
-| 展示两连续变量关系 | 散点图 + 回归线 |
-| 展示多变量相关结构 | 相关性热图 |
-
-### 数据清洗规则（脚本默认，可复核）
-
-- **缺失值**：计数并报告每列缺失数与缺失比例；关键变量按分析做 listwise 删除并报告删了多少行；**绝不当作 0**；缺失比例过高（>50% 的列或关键变量）时停止并说明，不硬补。
-- **重复记录**：检测完整重复行与近似重复；主分析保留全部观测（重复测量可能是合法数据，如混凝土同配方的多次试验），同时给出**去重后的敏感性分析**；若任务明确要求去重，用 `--drop-duplicates` 或在解释中说明去重口径。
-- **异常值**：用 IQR(1.5) 规则标记（不自动删除）；报告异常值数量与取值；主分析保留并说明“含/不含异常值结论是否改变”。
-- **单位**：以数据字典为准并在每个统计量旁标注；未提供单位时标注 `unit_unknown`，不在解释中臆断。
-
-## 输出契约
-
-每个案例最终在 `/app/output/` 下交付：
-
-- `result.json`：结构化结果，字段包含 `case_id`、`status`（ok/partial/failed）、`inputs`（数据来源、行/列数）、`data_dictionary`、`cleaning`（规则/缺失/重复/异常）、`descriptive_statistics`、`group_descriptives`、`inferential_statistics`、`sensitivity_analysis`、`confidence_intervals`、`interpretation`、`figures`、`reproducibility`、`anomalies`、`uncertainty`、`change_log`；**并合并 case.json 中 `output_contract` 声明的全部字段**。
-- `report.md`：面向研究人员的可读报告（清洗、描述统计表、推断统计与效应量、解释、复现信息）。
-- `figures/*.png`：图表。
-- `clean_data.csv`：清洗后的数据快照。
-- `reproducibility.json`：依赖版本、随机种子、数据哈希、脚本哈希。
-
-`status` 规则：全部步骤成功 → `ok`；部分结果可得但有缺失/失败 → `partial` 并写明限制；关键数据不可得 → `failed` 并说明原因。**禁止**编造不存在的软件状态或科学数据。
-
-## 异常与限制的处置
-
-- 样本量不足（组内 n<2）：不跑检验，`status=insufficient_data`，说明需要的最小样本。
-- 组内方差为 0 或某列恒定：说明该组/该列无变异，不能用于方差类检验。
-- 缺失比例过高：说明并停止，不硬补。
-- 字段单位不明：标注 `unit_unknown`，不臆断。
-- 数据库连接失败 / 查询失败：在 result.json 的 `anomalies` 里如实记录错误，不掩盖。
-- 假设不成立（非正态/方差不齐）：改用稳健或非参数方法，并保留参数方法作为对照说明。
-- 多重比较：Holm（主）、Bonferroni 与 Tukey HSD 一并报告。
-
-## 脚本说明
-
-`scripts/analyze.py` 是自包含分析引擎（仅依赖 numpy/pandas/scipy/matplotlib，sqlite3 为标准库，seaborn 可选）。脚本路径在 Skill 目录下 `scripts/analyze.py`；评测环境通常装在 `/skills/weekly-skill/scripts/analyze.py`。完整参数：
-
-```
---data FILE       CSV/TSV/Excel/JSON
---db FILE         SQLite 数据库
---table NAME      SQLite 表名（多表时指定）
---case FILE       case.json（读取 case_id 与数据字典）
---group COL       分组列（缺省自动检测）
---outcome COL     结局/因变量列
---analysis auto|describe|compare|correlate|regress
---mode run|inspect
---out DIR         输出目录
---seed INT        随机种子（默认 42）
---drop-duplicates 主分析去重（默认不去重，仅报告+敏感性分析）
+```json
+{
+  "case_id": "example-case-000",
+  "status": "success",
+  "slide_count": 8,
+  "presentation": { "editable_file": "outputs/deck.pptx", "preview_pdf": "outputs/deck.pdf" },
+  "pages": [{ "page": 2, "narrative_role": "question", "claim": "示例主张", "speaker_note": "示例备注" }]
+}
 ```
 
-最小调用示例（示意输出为示例，非正式案例结果）：
+**辅助脚本**：`scripts/build_deck.py` 接受 `deck_plan.json` + 可选 `template.pptx`，产出 `deck.pptx` 并做溢出估算与渲染（依赖 `python-pptx`、`libreoffice`）。用法见脚本顶部 docstring。
 
-```bash
-python scripts/analyze.py --data data.csv --case case.json \
-  --group species --outcome petal_length --analysis compare --out /app/output
-# 示意输出（示例）：
-# {"status": "ok", "case_id": "example", "rows": 150, "analysis": "compare",
-#  "result": "/app/output/result.json", "report": "/app/output/report.md"}
-```
+## 10. 自查清单（提交前逐项过）
 
-## 维护信息
-
-- 版本：v1（与提交版本一致）
-- 依赖：Python 3.8+，numpy、pandas、scipy、matplotlib；seaborn 可选
-- 复现：固定 `seed=42`，Bootstrap 使用 `numpy.random.default_rng(seed)`，结果含数据与脚本 SHA-256
-- 适用边界与失败处理见上文；新增数据时先跑 `--mode inspect` 核对字段口径再分析
+- [ ] 已读 `case.json` 的 `output_contract` 并按其字段输出。
+- [ ] 每个数字/图注/引用编号都能在原文定位到，无编造、无取整。
+- [ ] 每页有叙事角色与一句话主张；要点 ≤4–5 条；页序按叙事逻辑。
+- [ ] 每页有演讲备注；每页有证据映射。
+- [ ] 生成的是可编辑 `.pptx`，非截图或图片拼版。
+- [ ] 已导出 PDF/PNG 预览并逐页检查溢出/裁切/字体/母版。
+- [ ] `result.json` 字段齐全，`case_id`、`status`、来源、不确定性、变更记录都已填。
+- [ ] 源文件、导出件、计划、证据、日志齐备，他人可复核复跑。
